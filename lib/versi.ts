@@ -21,7 +21,7 @@
  */
 
 /** Nomor build. WAJIB naik setiap kirim berkas untuk deploy. */
-export const VERSI = 'v6';
+export const VERSI = 'v8';
 
 /** Tanggal build ini disiapkan. Ditampilkan di samping nomor. */
 export const VERSI_TANGGAL = '27 November 2026';
@@ -30,8 +30,9 @@ export const VERSI_TANGGAL = '27 November 2026';
  * Isi build ini — muncul sebagai tooltip saat kursor diarahkan ke nomornya.
  */
 export const VERSI_ISI = [
+  'Board: pilih bulan dulu, yang dimuat hanya bulan itu (pola GME)',
+  'Board: saringan "Belum tayang" bekerja di dalam bulan yang dipilih',
   'Board: konten diambil dicicil, tidak lagi sekali tarik 3.023 baris',
-  'Board: penanda "memuat… N termuat" saat pencicilan berjalan',
   'Board: kalau sebagian gagal, yang sudah masuk tetap ditampilkan',
   'Budget: pengelompokan per bulan / per project (v5)',
   'Budget: kolom Tanggal pengajuan, boleh dimundurkan (v4)',

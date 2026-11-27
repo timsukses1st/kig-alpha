@@ -696,8 +696,87 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
   const POTONG = 800;
   const [muatProgres, setMuatProgres] = useState<{ sudah: number; selesai: boolean } | null>(null);
 
+  /* ------------------------------------------------------------------ *
+   * LINGKUP MUATAN — meniru pola GME Shortcut: pilih bulan dulu, yang
+   * dimuat hanya bulan itu.
+   *
+   * DUA SUMBU YANG TERPISAH, sengaja tidak dijadikan satu deret:
+   *   `lingkup`    bulan mana yang diambil — 'YYYY-MM' atau 'SEMUA'
+   *   `hanyaBelum` saringan "yang belum tayang saja", bekerja DI DALAM
+   *                bulan yang sedang dipilih
+   *
+   * Versi pertama (v7) menggabungkan keduanya jadi satu deret, sehingga
+   * menekan "Belum tayang" membatalkan pilihan bulan. Itu salah: orang
+   * ingin melihat tumpukan BULAN TERTENTU, bukan tumpukan segala bulan.
+   * Sekarang Okt + Belum tayang = 909, dan Semua + Belum tayang = 2.089.
+   *
+   * 'SEMUA' juga dipakai otomatis saat ada kiriman dari Laporan Kerja atau
+   * notifikasi yang briefnya ternyata di luar bulan yang sedang dimuat.
+   *
+   * Dasarnya `publish_date`, bukan `created_at`, karena itu yang sudah
+   * dipakai pengelompokan tanggal di papan ini. Diperiksa 27 Nov 2026:
+   * SELURUH 3.023 konten punya publish_date, tidak ada yang kosong, jadi
+   * tidak ada baris yang jatuh ke luar semua bulan.
+   * ------------------------------------------------------------------ */
+  const bulanKini = () => dayStr(new Date()).slice(0, 7);
+  const BERJALAN = ['drafting', 'review', 'siap_upload', 'terjadwal', 'pelanggaran'];
+
+  /** '2026-11' → '2026-12'. Dipakai sebagai batas atas yang eksklusif,
+   *  supaya tidak perlu menghitung tanggal terakhir tiap bulan. */
+  const bulanSetelah = (ym: string) => {
+    const t = parseInt(ym.slice(0, 4), 10);
+    const b = parseInt(ym.slice(5, 7), 10);
+    return b === 12 ? `${t + 1}-01` : `${t}-${String(b + 1).padStart(2, '0')}`;
+  };
+
+  const [lingkup, setLingkup] = useState<string>(bulanKini());
+  const [hanyaBelum, setHanyaBelum] = useState(false);
+  /** Daftar bulan + jumlahnya, untuk deret tombol. */
+  const [daftarBulan, setDaftarBulan] = useState<{ kunci: string; jml: number; belum: number }[]>([]);
+  const [jmlBelum, setJmlBelum] = useState(0);
+  const [jmlSemua, setJmlSemua] = useState(0);
+
+  /** Jumlah "belum tayang" pada lingkup yang sedang dipilih — dipakai untuk
+   *  angka di tombol saringannya, supaya angkanya ikut bulan, bukan global. */
+  const belumDiLingkup = useMemo(() => {
+    if (lingkup === 'SEMUA') return jmlBelum;
+    const b = daftarBulan.filter((x) => x.kunci === lingkup)[0];
+    return b ? b.belum : 0;
+  }, [lingkup, daftarBulan, jmlBelum]);
+
+  /**
+   * Indeks bulan.
+   *
+   * Hanya dua kolom yang ditarik, jadi 3.023 baris pun cuma puluhan kilobyte
+   * — ini yang membuat deret bulannya bisa menampilkan jumlah yang benar
+   * tanpa memuat isinya. Diambil sekali tiap kali data disegarkan.
+   */
+  const muatIndeks = useCallback(async () => {
+    const r = await supabase.from('contents').select('publish_date,status');
+    if (r.error || !r.data) return;
+    const peta: Record<string, number> = {};
+    const petaBelum: Record<string, number> = {};
+    let belum = 0;
+    const baris = r.data as { publish_date: string | null; status: string }[];
+    baris.forEach((x) => {
+      const k = x.publish_date ? String(x.publish_date).slice(0, 7) : '';
+      const jalan = BERJALAN.indexOf(x.status) !== -1;
+      if (k) {
+        peta[k] = (peta[k] || 0) + 1;
+        if (jalan) petaBelum[k] = (petaBelum[k] || 0) + 1;
+      }
+      if (jalan) belum += 1;
+    });
+    const urut = Object.keys(peta).sort((a, b) => b.localeCompare(a));
+    setDaftarBulan(urut.map((k) => ({ kunci: k, jml: peta[k], belum: petaBelum[k] || 0 })));
+    setJmlBelum(belum);
+    setJmlSemua(baris.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
+    muatIndeks();
     const [m, rq, cc] = await Promise.all([
       // Sengaja memuat anggota nonaktif juga. Kalau disaring di sini, nama PIC
       // pada konten lama ikut hilang begitu orangnya dinonaktifkan — padahal
@@ -717,7 +796,15 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
       // baru diketik langsung melompat ke atas dan bikin kacau saat input
       // massal. Urutan yang tetap juga WAJIB di sini — tanpa itu, potongan
       // kedua bisa mengulang baris yang sudah masuk di potongan pertama.
-      const r = await supabase.from('contents').select('*')
+      let q = supabase.from('contents').select('*');
+      if (lingkup !== 'SEMUA') {
+        // Batas bawah inklusif, batas atas eksklusif — pola yang tidak
+        // pernah salah hitung di bulan 28/30/31 hari.
+        q = q.gte('publish_date', lingkup + '-01').lt('publish_date', bulanSetelah(lingkup) + '-01');
+      }
+      // Saringan kedua, ditumpuk DI ATAS pilihan bulan, bukan menggantikannya.
+      if (hanyaBelum) q = q.in('status', BERJALAN);
+      const r = await q
         .order('created_at', { ascending: false })
         .order('id', { ascending: true })
         .range(mulai, mulai + POTONG - 1);
@@ -734,7 +821,12 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
     // Potongan pertama gagal berarti tidak ada yang bisa dipakai; data lama
     // dipertahankan. Kalau sebagian sudah masuk, yang masuk itu dipakai —
     // lebih baik papan terisi separuh daripada kosong.
-    if (kumpul.length > 0) setRows(kumpul);
+    //
+    // `!gagalKonten` ikut diperiksa supaya bulan yang memang KOSONG tetap
+    // bisa menampilkan papan kosong. Tanpa itu, pindah ke bulan tanpa isi
+    // akan menyisakan baris bulan sebelumnya dan terlihat seperti filternya
+    // tidak jalan.
+    if (kumpul.length > 0 || !gagalKonten) setRows(kumpul);
     setMuatProgres({ sudah: kumpul.length, selesai: !gagalKonten });
 
     // `data` berisi [] kalau memang tidak ada isinya, dan null KALAU GAGAL —
@@ -761,7 +853,11 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
     }
 
     if (!silent) setLoading(false);
-  }, []);
+    // `lingkup` dan `hanyaBelum` WAJIB jadi dependensi: tanpa itu load()
+    // yang dipanggil setelah ganti bulan atau menekan saringan masih
+    // memakai nilai lama dan papannya tidak berubah sama sekali.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lingkup, hanyaBelum]);
 
   loadRef.current = load;
 
@@ -846,6 +942,12 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
    */
   useEffect(() => {
     if (!sorotan) return;
+    // Laporan Kerja mengirim id konten lintas bulan. Papan yang sedang
+    // memuat satu bulan saja hampir pasti tidak memuat semuanya, jadi
+    // lingkupnya dilebarkan dulu — kalau tidak, angka yang diklik di
+    // Laporan Kerja menghasilkan papan yang isinya cuma sebagian.
+    setLingkup('SEMUA');
+    setHanyaBelum(false);   // kiriman bisa berisi konten yang sudah tayang
     setDivision('semua');
     setRange('all');
     setOnlyTodo(false);
@@ -1169,7 +1271,18 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
   useEffect(() => {
     if (!bukaKontenId) return;
     const row = rows.find((r) => r.id === bukaKontenId);
-    if (!row) return;               // tunggu load() selesai
+    if (!row) {
+      // Sejak papan dimuat per bulan, brief yang dituju notifikasi bisa saja
+      // berada di luar bulan yang sedang terbuka. Lingkupnya dilebarkan ke
+      // seluruh papan sekali, lalu effect ini jalan lagi begitu datanya masuk.
+      // Tanpa ini, mengklik notifikasi konten lama tidak terjadi apa-apa.
+      if (lingkup !== 'SEMUA') setLingkup('SEMUA');
+      // Saringan "belum tayang" ikut dimatikan: brief yang dituju bisa saja
+      // sudah tayang, dan kalau saringannya dibiarkan menyala dia tetap
+      // tidak ketemu walau lingkupnya sudah dilebarkan.
+      if (hanyaBelum) setHanyaBelum(false);
+      return;                       // tunggu load() selesai
+    }
 
     // Penyaring tanggal dikembalikan ke "Semua" — kalau tidak, barisnya
     // tersaring keluar dan orang mengira kontennya tidak ada.
@@ -2187,6 +2300,60 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
             <span className="div-count">{divCounts[d.key]}</span>
           </button>
         ))}
+      </div>
+
+      {/* ---------------------------------------------------------------- *
+          Deret lingkup muatan. Ini BUKAN penyaring tampilan seperti deret
+          "Hari ini / Kemarin / 7 Hari" di kanan — yang ini menentukan apa
+          yang benar-benar diambil dari server. Diletakkan paling atas
+          supaya urutan membacanya jelas: pilih dulu apa yang dimuat, baru
+          saring isinya.
+       * ---------------------------------------------------------------- */}
+      <div className="div-desc" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <span className="sub" style={{ fontFamily: 'inherit', marginRight: 2 }}>Muat</span>
+
+        {daftarBulan.map((b) => (
+          <button
+            key={b.kunci}
+            className={`chip-btn ${lingkup === b.kunci ? 'active' : ''}`}
+            onClick={() => setLingkup(b.kunci)}
+            title={`${b.jml.toLocaleString('id-ID')} konten bertanggal tayang bulan ini · ${b.belum.toLocaleString('id-ID')} di antaranya belum tayang`}
+          >
+            {new Date(b.kunci + '-01T00:00:00').toLocaleDateString('id-ID', { month: 'short', year: 'numeric' })}
+            {` (${(hanyaBelum ? b.belum : b.jml).toLocaleString('id-ID')})`}
+          </button>
+        ))}
+
+        <button
+          className={`chip-btn ${lingkup === 'SEMUA' ? 'active' : ''}`}
+          onClick={() => setLingkup('SEMUA')}
+          title="Seluruh bulan sekaligus. Paling berat — pakai hanya kalau memang perlu."
+        >
+          Semua bulan{jmlSemua ? ` (${(hanyaBelum ? jmlBelum : jmlSemua).toLocaleString('id-ID')})` : ''}
+        </button>
+
+        {/* Pemisah: yang di kiri memilih BULAN, yang di kanan menyaring
+            ISI bulan itu. Dua hal berbeda, jadi jangan kelihatan seragam. */}
+        <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border)', margin: '0 4px' }} />
+
+        <button
+          className={`chip-btn ${hanyaBelum ? 'active' : ''}`}
+          onClick={() => setHanyaBelum(!hanyaBelum)}
+          title={
+            hanyaBelum
+              ? 'Sedang menampilkan yang belum tayang saja. Klik untuk menampilkan semuanya lagi.'
+              : 'Tampilkan hanya yang belum tayang, di dalam bulan yang sedang dipilih'
+          }
+          style={hanyaBelum ? { borderColor: 'var(--amber)', color: 'var(--amber)' } : undefined}
+        >
+          {hanyaBelum ? '✓ ' : ''}Belum tayang ({belumDiLingkup.toLocaleString('id-ID')})
+        </button>
+
+        <span className="sub" style={{ fontFamily: 'inherit', marginLeft: 4 }}>
+          {hanyaBelum
+            ? 'yang sudah tayang disembunyikan — klik lagi untuk menampilkannya'
+            : 'penyaring di kanan bekerja di dalam yang dimuat ini'}
+        </span>
       </div>
 
       <div className="div-desc">
