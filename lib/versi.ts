@@ -21,7 +21,7 @@
  */
 
 /** Nomor build. WAJIB naik setiap kirim berkas untuk deploy. */
-export const VERSI = 'v8';
+export const VERSI = 'v9';
 
 /** Tanggal build ini disiapkan. Ditampilkan di samping nomor. */
 export const VERSI_TANGGAL = '27 November 2026';
@@ -30,6 +30,7 @@ export const VERSI_TANGGAL = '27 November 2026';
  * Isi build ini — muncul sebagai tooltip saat kursor diarahkan ke nomornya.
  */
 export const VERSI_ISI = [
+  'Board: angka di tombol bulan dihitung database, tidak lagi terpotong 1.000',
   'Board: pilih bulan dulu, yang dimuat hanya bulan itu (pola GME)',
   'Board: saringan "Belum tayang" bekerja di dalam bulan yang dipilih',
   'Board: konten diambil dicicil, tidak lagi sekali tarik 3.023 baris',

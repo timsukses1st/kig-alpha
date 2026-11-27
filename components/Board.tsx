@@ -745,34 +745,52 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
   }, [lingkup, daftarBulan, jmlBelum]);
 
   /**
-   * Indeks bulan.
+   * Indeks bulan — dihitung DI DATABASE lewat `indeks_bulan_konten()`.
    *
-   * Hanya dua kolom yang ditarik, jadi 3.023 baris pun cuma puluhan kilobyte
-   * — ini yang membuat deret bulannya bisa menampilkan jumlah yang benar
-   * tanpa memuat isinya. Diambil sekali tiap kali data disegarkan.
+   * Versi pertama menarik dua kolom untuk seluruh baris lalu menghitungnya
+   * di browser. Itu salah dan gejalanya menipu: PostgREST memotong setiap
+   * permintaan tanpa `range` di 1.000 baris TANPA error, jadi angkanya
+   * tampil rapi tapi cuma mewakili 1.000 baris tertua. Yang terlihat di
+   * layar 27 Nov 2026: "Agu 285 + Sep 700 + Okt 15 = 1.000" persis, bulan
+   * November hilang sama sekali, dan "Belum tayang (0)" padahal 2.089.
+   *
+   * Sekarang yang dikirim balik cuma satu baris per bulan. Fungsinya
+   * SECURITY INVOKER, jadi hitungannya tetap tunduk pada RLS — tiap orang
+   * melihat angka untuk project yang memang boleh dia lihat saja.
    */
   const muatIndeks = useCallback(async () => {
-    const r = await supabase.from('contents').select('publish_date,status');
+    const r = await supabase.rpc('indeks_bulan_konten');
     if (r.error || !r.data) return;
-    const peta: Record<string, number> = {};
-    const petaBelum: Record<string, number> = {};
+    const baris = (r.data as { bulan: string; jml: number; belum: number }[])
+      .filter((x) => !!x.bulan)
+      .sort((a, b) => b.bulan.localeCompare(a.bulan));
+    let total = 0;
     let belum = 0;
-    const baris = r.data as { publish_date: string | null; status: string }[];
-    baris.forEach((x) => {
-      const k = x.publish_date ? String(x.publish_date).slice(0, 7) : '';
-      const jalan = BERJALAN.indexOf(x.status) !== -1;
-      if (k) {
-        peta[k] = (peta[k] || 0) + 1;
-        if (jalan) petaBelum[k] = (petaBelum[k] || 0) + 1;
-      }
-      if (jalan) belum += 1;
-    });
-    const urut = Object.keys(peta).sort((a, b) => b.localeCompare(a));
-    setDaftarBulan(urut.map((k) => ({ kunci: k, jml: peta[k], belum: petaBelum[k] || 0 })));
+    baris.forEach((x) => { total += Number(x.jml) || 0; belum += Number(x.belum) || 0; });
+    setDaftarBulan(baris.map((x) => ({
+      kunci: x.bulan, jml: Number(x.jml) || 0, belum: Number(x.belum) || 0,
+    })));
     setJmlBelum(belum);
-    setJmlSemua(baris.length);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setJmlSemua(total);
   }, []);
+
+  /**
+   * Kalau bulan berjalan belum punya konten sama sekali, papan akan terbuka
+   * kosong dan tombolnya pun tidak ada — terlihat seperti rusak. Begitu
+   * indeksnya masuk, lingkupnya dipindah ke bulan terbaru yang benar-benar
+   * ada isinya. Hanya berlaku untuk pilihan BAWAAN, bukan pilihan yang
+   * sudah ditekan sendiri.
+   */
+  const bulanDisesuaikan = useRef(false);
+  useEffect(() => {
+    if (bulanDisesuaikan.current) return;
+    if (daftarBulan.length === 0) return;
+    bulanDisesuaikan.current = true;
+    if (lingkup === 'SEMUA') return;
+    const ada = daftarBulan.filter((b) => b.kunci === lingkup).length > 0;
+    if (!ada) setLingkup(daftarBulan[0].kunci);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [daftarBulan]);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
