@@ -18,27 +18,22 @@
  * VERSI di sini WAJIB dinaikkan dan nomornya disebut waktu berkasnya dikirim.
  * Setelah deploy: hard refresh (Ctrl+Shift+R), lihat kiri-bawah, bandingkan.
  * Sama = deploy masuk. Beda = buka Vercel → Deployments → cek Build Logs.
- *
- * Pola ini sudah dipakai di kig-loka sejak 17 September 2026. Di Alpha
- * nomornya mulai dari v1 karena penandanya baru dipasang 28 September —
- * jangan dibandingkan dengan nomor Loka, dua repo itu punya deret sendiri.
  */
 
 /** Nomor build. WAJIB naik setiap kirim berkas untuk deploy. */
-export const VERSI = 'v5';
+export const VERSI = 'v6';
 
 /** Tanggal build ini disiapkan. Ditampilkan di samping nomor. */
-export const VERSI_TANGGAL = '26 Oktober 2026';
+export const VERSI_TANGGAL = '27 November 2026';
 
 /**
  * Isi build ini — muncul sebagai tooltip saat kursor diarahkan ke nomornya.
- * Ditulis singkat, satu baris per perubahan, supaya kalau ada yang bertanya
- * "ini versi yang mana?" jawabannya bisa dibaca langsung dari layar.
  */
 export const VERSI_ISI = [
-  'Budget: daftar bisa dikelompokkan per bulan atau per project',
-  'Budget: kolom Tanggal pengajuan, boleh dimundurkan',
-  'Budget: penyaring periode dan angka ringkasan ikut tanggal pengajuan',
-  'Lembur: daftar pengajuan dikelompokkan per bulan, bisa dilipat',
-  'Lembur: Rekap Jam disaring per bulan dan disusun jadi kartu',
+  'Board: konten diambil dicicil, tidak lagi sekali tarik 3.023 baris',
+  'Board: penanda "memuat… N termuat" saat pencicilan berjalan',
+  'Board: kalau sebagian gagal, yang sudah masuk tetap ditampilkan',
+  'Budget: pengelompokan per bulan / per project (v5)',
+  'Budget: kolom Tanggal pengajuan, boleh dimundurkan (v4)',
+  'Lembur: daftar per bulan dan Rekap Jam berbentuk kartu (v3)',
 ];

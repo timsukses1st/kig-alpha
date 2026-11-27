@@ -671,12 +671,34 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
   const loadRef = useRef<((silent?: boolean) => void) | null>(null);
   useEffect(() => () => { if (ulangRef.current) clearTimeout(ulangRef.current); }, []);
 
+  /**
+   * Konten diambil DICICIL per potongan, bukan sekali tarik.
+   *
+   * 27 Nov 2026: Board mulai gagal memuat dan pil kuning muncul terus. Yang
+   * diperiksa saat itu: `contents` berisi 3.023 baris, satu tarikan penuh
+   * berukuran sekitar 3,6 MB JSON, dan server perlu ~900 ms hanya untuk
+   * menghitungnya karena pengecekan hak akses dijalankan per baris. Satu
+   * permintaan sebesar itu gampang putus di tengah jalan — dan kalau putus,
+   * SELURUH papan ikut gagal.
+   *
+   * Yang TIDAK dipakai sebagai jalan keluar, beserta alasannya:
+   *   - Membatasi ke "yang belum tayang" saja: cuma memangkas 3.023 jadi
+   *     2.335, karena memang ada 2.089 konten yang benar-benar masih berjalan.
+   *   - Memangkas kolom berat: caption hanya 10,5% dari muatannya.
+   *   - Menyaring per project di server: Laporan Kerja dan notifikasi
+   *     mengirim id konten yang bisa berasal dari project mana pun. Kalau
+   *     barisnya tidak ikut dimuat, tautan itu jadi mati.
+   *
+   * Jadi isinya tetap lengkap, cuma diambil beberapa kali. Satu potongan
+   * sekitar 1 MB — ukuran yang aman — dan kalau ada satu potongan gagal,
+   * yang sudah masuk tetap dipakai.
+   */
+  const POTONG = 800;
+  const [muatProgres, setMuatProgres] = useState<{ sudah: number; selesai: boolean } | null>(null);
+
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
-    const [c, m, rq, cc] = await Promise.all([
-      // Urut created_at, BUKAN updated_at: kalau pakai updated_at, baris yang
-      // baru diketik langsung melompat ke atas dan bikin kacau saat input massal.
-      supabase.from('contents').select('*').order('created_at', { ascending: false }),
+    const [m, rq, cc] = await Promise.all([
       // Sengaja memuat anggota nonaktif juga. Kalau disaring di sini, nama PIC
       // pada konten lama ikut hilang begitu orangnya dinonaktifkan — padahal
       // maksud tombol Nonaktif cuma menyembunyikannya dari pilihan, bukan
@@ -685,14 +707,43 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
       supabase.from('content_requests').select('*').eq('status', 'pending').order('requested_date', { ascending: true }),
       supabase.from('content_categories').select('*').order('name'),
     ]);
+
+    // --- konten, dicicil ---
+    const kumpul: ContentRow[] = [];
+    let mulai = 0;
+    let gagalKonten = false;
+    for (;;) {
+      // Urut created_at, BUKAN updated_at: kalau pakai updated_at, baris yang
+      // baru diketik langsung melompat ke atas dan bikin kacau saat input
+      // massal. Urutan yang tetap juga WAJIB di sini — tanpa itu, potongan
+      // kedua bisa mengulang baris yang sudah masuk di potongan pertama.
+      const r = await supabase.from('contents').select('*')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(mulai, mulai + POTONG - 1);
+      if (r.error || !r.data) { gagalKonten = true; break; }
+      for (let i = 0; i < r.data.length; i++) kumpul.push(r.data[i] as ContentRow);
+      setMuatProgres({ sudah: kumpul.length, selesai: false });
+      if (r.data.length < POTONG) break;
+      mulai += POTONG;
+      // Pagar pengaman. Kalau suatu saat urutannya tidak stabil dan
+      // potongannya tidak pernah habis, lebih baik berhenti daripada
+      // memanggil server tanpa ujung.
+      if (mulai > 50000) break;
+    }
+    // Potongan pertama gagal berarti tidak ada yang bisa dipakai; data lama
+    // dipertahankan. Kalau sebagian sudah masuk, yang masuk itu dipakai —
+    // lebih baik papan terisi separuh daripada kosong.
+    if (kumpul.length > 0) setRows(kumpul);
+    setMuatProgres({ sudah: kumpul.length, selesai: !gagalKonten });
+
     // `data` berisi [] kalau memang tidak ada isinya, dan null KALAU GAGAL —
     // jadi pemeriksaan ini membedakan "kosong beneran" dari "gagal ambil".
-    if (c.data) setRows(c.data as ContentRow[]);
     if (m.data) setMembers(m.data as TeamMember[]);
     if (rq.data) setRequests(rq.data as ContentRequest[]);
     if (cc.data) setCategories(cc.data as ContentCategory[]);
 
-    const gagal = !!(c.error || m.error || rq.error || cc.error);
+    const gagal = !!(gagalKonten || m.error || rq.error || cc.error);
     if (gagal) {
       // Dua kali percobaan ulang, jeda 1,5 detik. Pembaruan token biasanya
       // rampung di bawah satu detik, jadi percobaan pertama hampir selalu
@@ -3013,7 +3064,27 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
               }}
             >
               <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--amber)' }} />
-              Gagal menyegarkan — yang tampil data terakhir. Mencoba lagi…
+              {muatProgres && muatProgres.sudah > 0
+                ? `Baru ${muatProgres.sudah.toLocaleString('id-ID')} konten yang termuat — sisanya gagal. Mencoba lagi…`
+                : 'Gagal menyegarkan — yang tampil data terakhir. Mencoba lagi…'}
+            </div>
+          )}
+
+          {/* Penanda "sedang mencicil". Tanpa ini, papan yang masih terisi
+              separuh terlihat seperti papan yang datanya kurang. */}
+          {!muatBermasalah && muatProgres && !muatProgres.selesai && (
+            <div
+              style={{
+                position: 'fixed', left: 16, bottom: adaPerubahan ? 64 : 16, zIndex: 91,
+                display: 'flex', alignItems: 'center', gap: 8,
+                padding: '9px 14px', borderRadius: 22, fontSize: 12.5,
+                background: 'var(--panel)', color: 'var(--text-2)',
+                border: '1px solid var(--accent)',
+                boxShadow: '0 10px 30px rgba(0,0,0,.45)',
+              }}
+            >
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent)' }} />
+              Memuat konten… {muatProgres.sudah.toLocaleString('id-ID')} termuat
             </div>
           )}
 
