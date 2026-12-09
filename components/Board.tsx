@@ -759,7 +759,13 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
    * melihat angka untuk project yang memang boleh dia lihat saja.
    */
   const muatIndeks = useCallback(async () => {
-    const r = await supabase.rpc('indeks_bulan_konten');
+    // Ikut project yang sedang dipilih. Sebelum ini angkanya selalu global,
+    // sehingga memilih OFFICE tetap menampilkan "Des 2026 (113)" padahal
+    // OFFICE nol di Desember — orang menekan tombol itu lalu menemukan papan
+    // kosong dan mengira aplikasinya rusak. Dilaporkan 9 Des 2026.
+    const r = await supabase.rpc('indeks_bulan_konten_project', {
+      p_project: projectFilter === 'all' ? null : projectFilter,
+    });
     if (r.error || !r.data) return;
     const baris = (r.data as { bulan: string; jml: number; belum: number }[])
       .filter((x) => !!x.bulan)
@@ -772,7 +778,10 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
     })));
     setJmlBelum(belum);
     setJmlSemua(total);
-  }, []);
+  }, [projectFilter]);
+
+  /** Indeks ditarik ulang tiap kali project yang dipilih berganti. */
+  useEffect(() => { muatIndeks(); }, [muatIndeks]);
 
   /**
    * Kalau bulan berjalan belum punya konten sama sekali, papan akan terbuka
@@ -782,6 +791,15 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
    * sudah ditekan sendiri.
    */
   const bulanDisesuaikan = useRef(false);
+
+  /**
+   * Ganti project berarti daftar bulannya ikut berganti, jadi penyesuaian
+   * harus dihidupkan lagi. Tanpa ini, memilih OFFICE sementara papan sedang
+   * di Desember akan tetap diam di Desember — padahal OFFICE cuma punya isi
+   * di September — dan papannya kosong tanpa penjelasan.
+   */
+  useEffect(() => { bulanDisesuaikan.current = false; }, [projectFilter]);
+
   useEffect(() => {
     if (bulanDisesuaikan.current) return;
     if (daftarBulan.length === 0) return;
@@ -2330,6 +2348,14 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
       <div className="div-desc" style={{ gap: 6, flexWrap: 'wrap' }}>
         <span className="sub" style={{ fontFamily: 'inherit', marginRight: 2 }}>Muat</span>
 
+        {/* Project yang memang belum punya konten sama sekali. Tanpa
+            keterangan ini deretnya cuma kosong dan terlihat seperti rusak. */}
+        {daftarBulan.length === 0 && (
+          <span className="sub" style={{ fontFamily: 'inherit' }}>
+            project ini belum punya konten sama sekali
+          </span>
+        )}
+
         {daftarBulan.map((b) => (
           <button
             key={b.kunci}
@@ -2370,7 +2396,9 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
         <span className="sub" style={{ fontFamily: 'inherit', marginLeft: 4 }}>
           {hanyaBelum
             ? 'yang sudah tayang disembunyikan — klik lagi untuk menampilkannya'
-            : 'penyaring di kanan bekerja di dalam yang dimuat ini'}
+            : projectFilter !== 'all'
+              ? 'angkanya untuk project yang sedang dipilih'
+              : 'penyaring di kanan bekerja di dalam yang dimuat ini'}
         </span>
       </div>
 
