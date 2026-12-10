@@ -21,7 +21,7 @@
  */
 
 /** Nomor build. WAJIB naik setiap kirim berkas untuk deploy. */
-export const VERSI = 'v12';
+export const VERSI = 'v13';
 
 /** Tanggal build ini disiapkan. Ditampilkan di samping nomor. */
 export const VERSI_TANGGAL = '10 Desember 2026';
@@ -30,6 +30,7 @@ export const VERSI_TANGGAL = '10 Desember 2026';
  * Isi build ini — muncul sebagai tooltip saat kursor diarahkan ke nomornya.
  */
 export const VERSI_ISI = [
+  'Kelola Akses: keterangan KIG dibetulkan — KIG unit sendiri, bukan lintas unit',
   'Lembur & Budget: project wajib diisi, tidak boleh dikosongkan lagi',
   'Board: memilih project hanya menarik konten project itu dari server',
   'Board: angka di tombol bulan ikut project yang dipilih',

@@ -168,10 +168,22 @@ function TimTambahan({ u, onUbah }: { u: Profile; onUbah: (teams: Team[]) => voi
  * dipakai untuk project.
  *
  * Aturan sebenarnya ada di fungsi can_see_all() di database:
- *     my_role() = 'superadmin' or my_vertical() = 'KIG' or my_vertical() = 'ALL'
+ *     my_role() = 'superadmin' or my_vertical() = 'ALL'
  *
- * Jadi 'ALL' itu penanda resmi lintas unit, dan 'KIG' ikut memberi akses penuh
- * karena KIG adalah holding-nya. Sementara nilai KOSONG (NULL) berarti
+ * Jadi HANYA 'ALL' yang memberi akses lintas unit. 'KIG' TIDAK — dia unit
+ * bisnis ketiga, setara KC dan GME.
+ *
+ * Komentar di sini dulu menulis "KIG ikut memberi akses penuh karena KIG
+ * adalah holding-nya". Itu keliru, dan keliru selama berbulan-bulan tanpa
+ * ketahuan. Diperiksa 10 Des 2026 lewat impersonasi: Alfina (CFO, vertical
+ * KIG) melihat 2 dari 68 project aktif, dan NOL dari 439 pengajuan budget.
+ * Dipastikan ke Mas Dik hari itu juga: memang begitu yang dikehendaki, ranah
+ * Alfina dan Yolan hanya KIG.
+ *
+ * Kalau suatu saat KIG benar-benar mau dijadikan holding yang melihat
+ * semuanya, yang diubah can_see_all() di database — bukan komentar ini.
+ *
+ * Sementara nilai KOSONG (NULL) berarti
  * "tidak cocok dengan project mana pun" — di SQL, `vertical = NULL` selalu
  * menghasilkan NULL, bukan true.
  *
@@ -182,7 +194,7 @@ function TimTambahan({ u, onUbah }: { u: Profile; onUbah: (teams: Team[]) => voi
 const USER_VERTICALS: { value: string; label: string }[] = [
   { value: '', label: '— belum diatur (tidak lihat apa pun) —' },
   { value: 'ALL', label: 'ALL — lintas unit' },
-  { value: 'KIG', label: 'KIG — holding (lintas unit)' },
+  { value: 'KIG', label: 'KIG — Kahfi Indo Group (unit sendiri)' },
   { value: 'KC', label: 'KC — Kahfi Corp' },
   { value: 'GME', label: 'GME — Gala Mega Enigma' },
 ];
@@ -1630,7 +1642,9 @@ export default function AccessView({ profile, selfId, onAccountsChanged, activeP
             </div>
             <p className="section-hint">
               Vertical menentukan siapa yang boleh melihat: orang <b>KC</b> tidak melihat project <b>GME</b>, dan sebaliknya.
-              Pilih <b>KIG</b> untuk project lintas grup. Project baru dikirim <i>dari</i> SIGMA lewat tombol
+              <b>KIG</b> bukan pengecualian: project KIG hanya terlihat oleh akun ber-vertical KIG,
+              sama seperti KC dan GME. Yang melihat semua unit hanya superadmin dan akun ber-vertical <b>ALL</b>.
+              Project baru dikirim <i>dari</i> SIGMA lewat tombol
               &ldquo;Kirim ke Alpha&rdquo; di sana, supaya tautan antar-sistemnya ikut tercatat.
             </p>
             <div className="table-wrap" style={{ marginBottom: 8 }}>
