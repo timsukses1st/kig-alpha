@@ -165,11 +165,27 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
     setDetail((cur) => (cur ? rows.find((r) => r.id === cur.id) || cur : cur));
   }, [rows]);
 
+  /**
+   * Project bawaan untuk pengajuan baru.
+   *
+   * Urutannya: project yang sedang disaring di sidebar → project bernama
+   * "Umum" kalau ada → project pertama. Sejak project wajib diisi (10 Des
+   * 2026), "Umum" sengaja didahulukan karena itu tempat yang benar untuk
+   * pengeluaran yang bukan milik project manapun — tanpa itu orang akan asal
+   * memilih project teratas dan rekap per project jadi kotor.
+   */
+  const projectBawaan = () => {
+    if (projectFilter !== 'all') return projectFilter;
+    const umum = projects.filter((p) => p.name.toLowerCase() === 'umum')[0];
+    if (umum) return umum.id;
+    return projects[0]?.id || '';
+  };
+
   const openModal = () => {
     setEditId(null);
     setForm({
       title: '', category: 'ads', amount: '', description: '', urgency: 'normal',
-      project_id: projectFilter !== 'all' ? projectFilter : (projects[0]?.id || ''),
+      project_id: projectBawaan(),
       tanggal: hariIniLokal(),
     });
     setFile(null);
@@ -274,6 +290,19 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
   const submit = async () => {
     if (!profile) return;
     if (!form.title.trim()) { setError('Judul wajib diisi.'); return; }
+    /**
+     * Project wajib diisi sejak 10 Des 2026.
+     *
+     * Alasannya bukan kerapian, tapi kebocoran antar unit bisnis. Aturan
+     * `can_see_project()` di database punya cabang "kalau project-nya kosong,
+     * siapa pun boleh lihat" — jadi pengajuan tanpa project terlihat oleh
+     * SEMUA unit. Saat diperiksa ada 29 pengajuan budget seperti itu;
+     * semuanya sudah dipindah ke project "Umum".
+     */
+    if (!form.project_id) {
+      setError('Pilih project dulu. Kalau memang bukan pengeluaran project manapun, pilih "Umum".');
+      return;
+    }
     const amount = parseInt(form.amount.replace(/\D/g, ''), 10) || 0;
     if (amount <= 0) { setError('Jumlah harus lebih dari 0.'); return; }
     if (!form.tanggal) { setError('Tanggal pengajuan wajib diisi.'); return; }
@@ -297,7 +326,7 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
     if (editId) {
       // update — hanya field yang boleh diubah; bukti hanya diganti kalau upload baru
       const patch: Record<string, unknown> = {
-        project_id: form.project_id || null,
+        project_id: form.project_id,
         category: form.category,
         title: form.title.trim(),
         description: form.description.trim() || null,
@@ -321,7 +350,7 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
     }
 
     const { error: err } = await supabase.from('budget_requests').insert({
-      project_id: form.project_id || null,
+      project_id: form.project_id,
       category: form.category,
       title: form.title.trim(),
       description: form.description.trim() || null,
@@ -522,11 +551,14 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
     filtered.forEach((b) => {
       const k = kelompok === 'bulan'
         ? (b.tanggal_pengajuan || '').slice(0, 7)
-        : (b.project_id || '__umum__');
+        : (b.project_id || '__tanpa__');
       if (!peta[k]) {
         peta[k] = {
           kunci: k,
-          label: kelompok === 'bulan' ? labelBulan(k) : (b.project_id ? projName(b.project_id) : '— umum —'),
+          // '(tanpa project)' hanya mungkin muncul untuk baris lama. Sejak
+          // 10 Des 2026 kolomnya wajib diisi, jadi baris baru tidak bisa
+          // masuk ke sini lagi.
+          label: kelompok === 'bulan' ? labelBulan(k) : (b.project_id ? projName(b.project_id) : '(tanpa project)'),
           items: [], nilai: 0, menunggu: 0,
         };
         urut.push(k);
@@ -804,6 +836,11 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
           mengikuti kolom ini.
         </p>
         <p className="cal-legend">
+          <b>Project wajib diisi.</b> Kalau pengeluarannya bukan milik project manapun, pilih <b>Umum</b>.
+          Ini bukan soal kerapian: pengajuan tanpa project terlihat oleh semua unit bisnis, termasuk unit
+          yang seharusnya terpisah.
+        </p>
+        <p className="cal-legend">
           <b>Kelompokkan</b> memecah daftar jadi beberapa bagian yang bisa dilipat. <b>Per bulan</b> membuka
           bulan berjalan saja. <b>Per project</b> menutup semuanya dan menaikkan project yang paling banyak
           menunggu ACC ke atas — jumlah, nilai, dan berapa yang menunggu sudah tertulis di baris kepalanya,
@@ -940,10 +977,24 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
                 </div>
                 <div className="field">
                   <label>Project</label>
-                  <select value={form.project_id} onChange={(e) => setForm({ ...form, project_id: e.target.value })}>
-                    <option value="">— umum —</option>
+                  {/* Pilihan "— umum —" sengaja DIHAPUS 10 Des 2026. Nilai
+                      kosong membuat barisnya terlihat oleh semua unit bisnis,
+                      karena can_see_project() memperlakukan project kosong
+                      sebagai "boleh dilihat siapa saja". Penggantinya project
+                      bernama "Umum" yang punya unit yang jelas. */}
+                  <select
+                    value={form.project_id}
+                    onChange={(e) => setForm({ ...form, project_id: e.target.value })}
+                    style={form.project_id ? undefined : { borderColor: 'var(--amber)' }}
+                  >
+                    <option value="" disabled>— pilih project —</option>
                     {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
+                  <div className="hint" style={form.project_id ? undefined : { color: 'var(--amber)' }}>
+                    {form.project_id
+                      ? 'Menentukan siapa yang boleh melihat pengajuan ini'
+                      : 'Wajib diisi. Bukan milik project manapun? Pilih "Umum".'}
+                  </div>
                 </div>
               </div>
               <div className="field-row">
@@ -984,7 +1035,8 @@ export default function BudgetView({ profile, projects, projectFilter }: Props) 
             <div className="modal-foot">
               <div className="right">
                 <button className="btn" onClick={() => setOpen(false)} disabled={busy}>Batal</button>
-                <button className="btn primary" onClick={submit} disabled={busy || !form.title.trim() || !form.tanggal}>
+                <button className="btn primary" onClick={submit}
+                  disabled={busy || !form.title.trim() || !form.tanggal || !form.project_id}>
                   {busy ? 'Menyimpan…' : (editId ? 'Simpan perubahan' : 'Ajukan')}
                 </button>
               </div>

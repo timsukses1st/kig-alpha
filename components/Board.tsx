@@ -731,6 +731,17 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
 
   const [lingkup, setLingkup] = useState<string>(bulanKini());
   const [hanyaBelum, setHanyaBelum] = useState(false);
+
+  /**
+   * Sekali-sekali papan harus menarik SELURUH project walau pemilih project
+   * sedang menyaring ke satu project — yaitu saat Laporan Kerja atau
+   * notifikasi menunjuk brief yang project-nya lain. Tanpa pintu darurat ini,
+   * tautan dari layar lain jadi mati begitu muatan disaring per project.
+   *
+   * Dinyalakan otomatis, dan padam sendiri begitu pengguna mengganti project.
+   */
+  const [abaikanProject, setAbaikanProject] = useState(false);
+  useEffect(() => { setAbaikanProject(false); }, [projectFilter]);
   /** Daftar bulan + jumlahnya, untuk deret tombol. */
   const [daftarBulan, setDaftarBulan] = useState<{ kunci: string; jml: number; belum: number }[]>([]);
   const [jmlBelum, setJmlBelum] = useState(0);
@@ -833,6 +844,10 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
       // massal. Urutan yang tetap juga WAJIB di sini — tanpa itu, potongan
       // kedua bisa mengulang baris yang sudah masuk di potongan pertama.
       let q = supabase.from('contents').select('*');
+      // Disaring di SERVER, bukan di browser. Sebelum ini papan selalu
+      // menarik semua project lalu membuang yang tidak dipilih di layar —
+      // membuka OFFICE yang isinya 16 konten tetap menarik ribuan baris.
+      if (!abaikanProject && projectFilter !== 'all') q = q.eq('project_id', projectFilter);
       if (lingkup !== 'SEMUA') {
         // Batas bawah inklusif, batas atas eksklusif — pola yang tidak
         // pernah salah hitung di bulan 28/30/31 hari.
@@ -893,7 +908,7 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
     // yang dipanggil setelah ganti bulan atau menekan saringan masih
     // memakai nilai lama dan papannya tidak berubah sama sekali.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lingkup, hanyaBelum]);
+  }, [lingkup, hanyaBelum, projectFilter, abaikanProject]);
 
   loadRef.current = load;
 
@@ -983,7 +998,8 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
     // lingkupnya dilebarkan dulu — kalau tidak, angka yang diklik di
     // Laporan Kerja menghasilkan papan yang isinya cuma sebagian.
     setLingkup('SEMUA');
-    setHanyaBelum(false);   // kiriman bisa berisi konten yang sudah tayang
+    setHanyaBelum(false);     // kiriman bisa berisi konten yang sudah tayang
+    setAbaikanProject(true);  // dan bisa berisi konten dari project lain
     setDivision('semua');
     setRange('all');
     setOnlyTodo(false);
@@ -1317,6 +1333,9 @@ export default function Board({ profile, accounts, projects, projectFilter, buka
       // sudah tayang, dan kalau saringannya dibiarkan menyala dia tetap
       // tidak ketemu walau lingkupnya sudah dilebarkan.
       if (hanyaBelum) setHanyaBelum(false);
+      // Begitu juga penyaringan project: brief yang dituju bisa milik
+      // project lain daripada yang sedang dipilih di sidebar.
+      if (!abaikanProject) setAbaikanProject(true);
       return;                       // tunggu load() selesai
     }
 

@@ -385,6 +385,20 @@ export default function OvertimeView({ profile, projects, projectFilter }: Props
   const submit = async () => {
     if (!profile) return;
     if (!form.description.trim()) { setError('Isi dulu apa yang dikerjakan.'); return; }
+    /**
+     * Project wajib diisi sejak 10 Des 2026.
+     *
+     * Alasannya bukan kerapian, tapi kebocoran antar unit bisnis. Aturan
+     * `can_see_project()` di database punya cabang "kalau project-nya kosong,
+     * siapa pun boleh lihat". Jadi pengajuan tanpa project terlihat oleh
+     * SEMUA unit, termasuk unit yang seharusnya terpisah. Saat diperiksa ada
+     * 172 pengajuan lembur seperti itu; semuanya sudah dipindah ke project
+     * "Umum" supaya ada tempat yang jelas untuk pekerjaan non-project.
+     */
+    if (form.project_ids.length === 0) {
+      setError('Pilih minimal satu project. Kalau memang bukan pekerjaan project manapun, pilih "Umum".');
+      return;
+    }
     if (form.sesi.length === 0) { setError('Isi minimal satu blok jam.'); return; }
     if (form.sesi.some((s) => !s.mulai || !s.selesai)) {
       setError('Ada blok jam yang belum lengkap.'); return;
@@ -1600,10 +1614,10 @@ export default function OvertimeView({ profile, projects, projectFilter }: Props
                     );
                   })}
                 </div>
-                <div className="hint">
+                <div className="hint" style={form.project_ids.length ? undefined : { color: 'var(--amber)' }}>
                   {form.project_ids.length
                     ? `${form.project_ids.length} project dipilih`
-                    : 'Belum ada yang dipilih — akan dicatat sebagai lembur umum'}
+                    : 'Wajib pilih minimal satu. Kalau bukan pekerjaan project manapun, pilih "Umum".'}
                 </div>
               </div>
 
@@ -1779,7 +1793,8 @@ export default function OvertimeView({ profile, projects, projectFilter }: Props
             <div className="modal-foot">
               <div className="right">
                 <button className="btn" onClick={() => setOpen(false)} disabled={busy}>Batal</button>
-                <button className="btn primary" onClick={submit} disabled={busy || !form.description.trim()}>
+                <button className="btn primary" onClick={submit}
+                  disabled={busy || !form.description.trim() || form.project_ids.length === 0}>
                   {busy ? 'Menyimpan…' : (editId ? 'Simpan perubahan' : 'Ajukan')}
                 </button>
               </div>
