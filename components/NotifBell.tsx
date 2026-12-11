@@ -29,18 +29,41 @@ export default function NotifBell({ profile, onBuka, slim = false }: Props) {
   const [items, setItems] = useState<Notif[]>([]);
   const [buka, setBuka] = useState(false);
   const [izinTanya, setIzinTanya] = useState(false);
+  /**
+   * Penarikan terakhir gagal atau tidak.
+   *
+   * Dulu hasilnya dipasang dengan `data || []`, sehingga penarikan yang GAGAL
+   * (data bernilai null) berubah jadi daftar kosong. Akibatnya bukan cuma
+   * daftarnya kosong: `belumDibaca` dihitung dari daftar itu, jadi lencana
+   * merahnya ikut hilang — loncengnya terlihat BERSIH, seolah semua sudah
+   * dibaca. Sekarang daftar lama dipertahankan dan gagalnya dikatakan.
+   */
+  const [gagal, setGagal] = useState(false);
   const kotak = useRef<HTMLDivElement | null>(null);
 
   const belumDibaca = items.filter((n) => !n.read_at).length;
 
+  /**
+   * `user_id` disebut terang-terangan, tidak cuma mengandalkan RLS.
+   *
+   * RLS `notif_select` memang sudah mengunci ke `user_id = auth.uid()`, jadi
+   * hari ini hasilnya sama saja. Tapi penjaga satu lapis itu rapuh: begitu
+   * suatu hari ada aturan baru (misalnya superadmin boleh melihat notifikasi
+   * orang lain), layar ini diam-diam ikut berubah arti tanpa ada satu baris
+   * pun yang diubah. Penjaga di layar harus menyatakan maksud yang sama
+   * dengan penjaga di database.
+   */
   const load = useCallback(async () => {
     if (!profile) return;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('notifications')
       .select('*')
+      .eq('user_id', profile.id)
       .order('created_at', { ascending: false })
       .limit(BATAS);
-    setItems((data as Notif[]) || []);
+    if (error || !data) { setGagal(true); return; }
+    setGagal(false);
+    setItems(data as Notif[]);
   }, [profile]);
 
   useEffect(() => { load(); }, [load]);
@@ -83,6 +106,8 @@ export default function NotifBell({ profile, onBuka, slim = false }: Props) {
           if (payload.eventType === 'INSERT') {
             const baru = payload.new as Notif;
             setItems((lama) => [baru].concat(lama.filter((x) => x.id !== baru.id)).slice(0, BATAS));
+            // Baris baru berhasil masuk — berarti sambungannya sehat lagi.
+            setGagal(false);
             munculkanDesktop(baru);
           } else {
             // UPDATE dipakai untuk notifikasi chat yang digabung, dan untuk
@@ -130,11 +155,26 @@ export default function NotifBell({ profile, onBuka, slim = false }: Props) {
     await supabase.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', n.id);
   };
 
+  /**
+   * Menandai semua notifikasi SENDIRI sebagai terbaca.
+   *
+   * `.eq('user_id', profile.id)` WAJIB ada. Tanpa itu perintahnya berbunyi
+   * "tandai semua baris yang belum dibaca" untuk SELURUH tabel, dan satu-
+   * satunya yang menahannya adalah RLS. Hari ini RLS memang menahan, tapi
+   * perintah yang maksudnya seluas itu tidak boleh dibiarkan menunggu satu
+   * aturan database saja. Kalau suatu saat ada peran yang boleh melihat
+   * notifikasi orang lain, satu klik tombol ini akan menandai notifikasi
+   * semua orang sekaligus — dan tidak ada cara mengembalikannya.
+   */
   const tandaiSemua = async () => {
-    if (!belumDibaca) return;
+    if (!belumDibaca || !profile) return;
     const now = new Date().toISOString();
     setItems((l) => l.map((x) => (x.read_at ? x : { ...x, read_at: now })));
-    await supabase.from('notifications').update({ read_at: now }).is('read_at', null);
+    await supabase
+      .from('notifications')
+      .update({ read_at: now })
+      .eq('user_id', profile.id)
+      .is('read_at', null);
   };
 
   const klik = (n: Notif) => {
@@ -149,7 +189,11 @@ export default function NotifBell({ profile, onBuka, slim = false }: Props) {
     <div ref={kotak} style={{ position: 'relative' }}>
       <button
         className={slim ? 'icon-btn footer-icon' : 'btn ghost theme-btn'}
-        title={belumDibaca ? `${belumDibaca} notifikasi belum dibaca` : 'Notifikasi'}
+        title={
+          gagal
+            ? 'Notifikasi gagal dimuat — jumlahnya mungkin tidak lengkap'
+            : belumDibaca ? `${belumDibaca} notifikasi belum dibaca` : 'Notifikasi'
+        }
         onClick={() => setBuka(!buka)}
         style={{ position: 'relative' }}
       >
@@ -171,6 +215,17 @@ export default function NotifBell({ profile, onBuka, slim = false }: Props) {
           >
             {belumDibaca > 99 ? '99+' : belumDibaca}
           </span>
+        )}
+        {/* Titik abu-abu saat gagal muat. Lencana merah tidak dipakai untuk ini —
+            merah berarti "ada yang belum dibaca", bukan "sambungan bermasalah". */}
+        {gagal && belumDibaca === 0 && (
+          <span
+            aria-label="Notifikasi gagal dimuat"
+            style={{
+              position: 'absolute', top: 4, right: 4,
+              width: 7, height: 7, borderRadius: 4, background: 'var(--text-3)',
+            }}
+          />
         )}
       </button>
 
@@ -194,6 +249,17 @@ export default function NotifBell({ profile, onBuka, slim = false }: Props) {
             )}
           </div>
 
+          {gagal && (
+            <div style={{
+              padding: '9px 12px', borderBottom: '1px solid var(--border)',
+              background: 'color-mix(in srgb, var(--red) 10%, transparent)',
+              fontSize: 11.5, lineHeight: 1.5, color: 'var(--text-2)',
+            }}>
+              Daftar gagal dimuat dari server, jadi isinya mungkin belum yang terbaru.
+              Muat ulang halaman kalau ada yang terasa janggal.
+            </div>
+          )}
+
           {izinTanya && (
             <div style={{
               padding: '9px 12px', borderBottom: '1px solid var(--border)',
@@ -207,8 +273,10 @@ export default function NotifBell({ profile, onBuka, slim = false }: Props) {
           )}
 
           {items.length === 0 ? (
+            /* Kalimat ini hanya benar kalau penarikannya BERHASIL. Waktu gagal,
+               pita di atas yang bicara dan kalimat ini tidak dipakai. */
             <p className="empty" style={{ padding: '22px 12px', fontSize: 12.5 }}>
-              Belum ada notifikasi.
+              {gagal ? 'Belum ada yang bisa ditampilkan.' : 'Belum ada notifikasi.'}
             </p>
           ) : (
             items.map((n) => {

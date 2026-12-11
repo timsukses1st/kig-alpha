@@ -21,7 +21,7 @@
  */
 
 /** Nomor build. WAJIB naik setiap kirim berkas untuk deploy. */
-export const VERSI = 'v14';
+export const VERSI = 'v15';
 
 /** Tanggal build ini disiapkan. Ditampilkan di samping nomor. */
 export const VERSI_TANGGAL = '11 Desember 2026';
@@ -30,6 +30,11 @@ export const VERSI_TANGGAL = '11 Desember 2026';
  * Isi build ini — muncul sebagai tooltip saat kursor diarahkan ke nomornya.
  */
 export const VERSI_ISI = [
+  'Log Aktivitas: ada saringan bulan, bisa melihat lebih jauh dari 4 hari',
+  'Log Aktivitas: tombol "Muat lebih banyak" untuk kejadian yang lebih lama',
+  'Log Aktivitas: gagal muat tidak lagi terbaca sebagai "belum ada aktivitas"',
+  'Notifikasi: gagal muat tidak lagi membuat lonceng terlihat bersih',
+  'Notifikasi: "Tandai semua terbaca" dikunci ke akun sendiri',
   'Ekspor: berkas tidak lagi berhenti di 1.000 baris, ditarik sampai habis',
   'Ekspor: baris diurutkan dari yang terbaru',
   'Ekspor: sheet Budget disaring & diurut pakai Tanggal pengajuan, bukan tanggal input',
