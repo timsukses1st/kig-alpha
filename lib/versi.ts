@@ -21,15 +21,19 @@
  */
 
 /** Nomor build. WAJIB naik setiap kirim berkas untuk deploy. */
-export const VERSI = 'v13';
+export const VERSI = 'v14';
 
 /** Tanggal build ini disiapkan. Ditampilkan di samping nomor. */
-export const VERSI_TANGGAL = '10 Desember 2026';
+export const VERSI_TANGGAL = '11 Desember 2026';
 
 /**
  * Isi build ini — muncul sebagai tooltip saat kursor diarahkan ke nomornya.
  */
 export const VERSI_ISI = [
+  'Ekspor: berkas tidak lagi berhenti di 1.000 baris, ditarik sampai habis',
+  'Ekspor: baris diurutkan dari yang terbaru',
+  'Ekspor: sheet Budget disaring & diurut pakai Tanggal pengajuan, bukan tanggal input',
+  'Ekspor: sheet Budget punya kolom Tanggal Pengajuan',
   'Kelola Akses: keterangan KIG dibetulkan — KIG unit sendiri, bukan lintas unit',
   'Lembur & Budget: project wajib diisi, tidak boleh dikosongkan lagi',
   'Board: memilih project hanya menarik konten project itu dari server',

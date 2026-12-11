@@ -87,9 +87,22 @@ const MODULES: ModuleDef[] = [
     desc: 'Disaring berdasarkan tanggal kerja · + sheet Rekap Lembur (total jam per orang)',
   },
   {
+    /**
+     * Disaring pakai `tanggal_pengajuan`, BUKAN `created_at`.
+     *
+     * Sejak v4 (9 Des 2026) layar Budget punya kolom Tanggal pengajuan yang
+     * boleh dimundurkan — karena pengajuan sering lewat WhatsApp dulu dan baru
+     * ditulis di Alpha besok harinya. Selama ekspor masih menyaring pakai
+     * created_at, pengajuan tanggal 30 yang dicatat tanggal 1 jatuh di bulan
+     * yang salah, dan rekap bulanannya tidak pernah cocok dengan layarnya.
+     *
+     * `tanggal_pengajuan` bertipe DATE (bukan timestamp), jadi dia ikut jalur
+     * perbandingan tanggal polos di buildQuery — sama seperti work_date dan
+     * publish_date.
+     */
     key: 'budget', label: 'Pengajuan Budget', sheet: 'Budget',
-    table: 'budget_requests', dateCol: 'created_at', hasProject: true,
-    desc: 'Termasuk status persetujuan & pembayaran',
+    table: 'budget_requests', dateCol: 'tanggal_pengajuan', hasProject: true,
+    desc: 'Disaring berdasarkan Tanggal pengajuan · termasuk status persetujuan & pembayaran',
   },
   {
     key: 'sebaran', label: 'Sebaran Harian', sheet: 'Sebaran Harian',
@@ -119,6 +132,26 @@ const MODULES: ModuleDef[] = [
 ];
 
 const DEFAULT_PICK: ModKey[] = ['konten'];
+
+/**
+ * Besar satu tarikan data.
+ *
+ * PostgREST MEMOTONG hasil di 1.000 baris kalau permintaannya tidak menyebut
+ * .range() — tanpa error, tanpa tanda apa pun di jaringan maupun di layar.
+ *
+ * Akibatnya ekspor berbohong dalam diam: angka di layar dihitung lewat
+ * `count: exact` sehingga BENAR, lalu berkas yang terunduh cuma berisi 1.000
+ * baris pertama. Per 11 Desember 2026 tabel `contents` berisi 3.194 baris —
+ * 2.194 di antaranya tidak pernah ikut terunduh, dan tidak ada satu pun
+ * petunjuk bahwa ada yang hilang.
+ *
+ * Jadi data ditarik bertahap sampai habis. Pola yang sama dipakai Board sejak
+ * v6; lihat Board.tsx untuk cerita lengkapnya.
+ */
+const POTONG = 1000;
+
+/** Sabuk pengaman supaya salah hitung tidak berubah jadi perulangan tak berujung. */
+const BATAS_AMAN = 200000;
 
 // -------------------------------------------------------------------- UI
 
@@ -205,14 +238,53 @@ export default function ExportView({ profile, projects, accounts, projectFilter 
     }
 
     if (m.dateCol && bounds.from) {
-      // created_at bertipe timestamp — batas atas ditambah satu hari penuh,
-      // kalau tidak, data hari terakhir jam 10 pagi ikut terbuang.
+      // Kolom bertipe timestamp perlu jam, kolom bertipe date tidak.
+      // created_at satu-satunya yang timestamp di daftar ini; publish_date,
+      // work_date dan tanggal_pengajuan semuanya DATE polos.
+      //
+      // Kalau timestamp dibandingkan tanpa jam, batas atasnya terbaca
+      // 00:00:00 dan data hari terakhir jam 10 pagi ikut terbuang.
       const isTs = m.dateCol === 'created_at';
       q = q.gte(m.dateCol, isTs ? `${bounds.from}T00:00:00` : bounds.from);
       if (bounds.to) q = q.lte(m.dateCol, isTs ? `${bounds.to}T23:59:59.999` : bounds.to);
     }
     return q;
   }, [projectId, bounds]);
+
+  /**
+   * Menarik SELURUH baris sebuah modul, bertahap, sampai habis.
+   *
+   * Urutan WAJIB dipatok. Tanpa .order(), PostgREST tidak menjamin urutan
+   * apa pun antar permintaan, jadi halaman kedua bisa memuat baris yang
+   * sudah terbawa di halaman pertama sekaligus melewatkan baris lain.
+   * Dipatok dua tingkat: kolom tanggal modulnya (terbaru di atas) lalu id
+   * sebagai pemutus seri, karena banyak baris berbagi tanggal yang sama.
+   *
+   * Kalau satu tarikan gagal di tengah jalan, yang sudah masuk TIDAK dibuang —
+   * ekspor setengah jauh lebih berguna daripada berkas kosong, asal orangnya
+   * diberi tahu bahwa isinya tidak utuh.
+   */
+  const ambilSemua = useCallback(async (
+    m: ModuleDef,
+  ): Promise<{ rows: Record<string, unknown>[]; error: { message: string } | null }> => {
+    const kumpul: Record<string, unknown>[] = [];
+    const kolomUrut = m.dateCol || 'created_at';
+
+    for (let mulai = 0; mulai < BATAS_AMAN; mulai += POTONG) {
+      const { data, error } = await buildQuery(m, false)
+        .order(kolomUrut, { ascending: false })
+        .order('id', { ascending: true })
+        .range(mulai, mulai + POTONG - 1);
+
+      if (error) return { rows: kumpul, error };
+
+      const potongan = (data as Record<string, unknown>[]) || [];
+      for (let i = 0; i < potongan.length; i++) kumpul.push(potongan[i]);
+      if (potongan.length < POTONG) break;
+    }
+
+    return { rows: kumpul, error: null };
+  }, [buildQuery]);
 
   // Hitung ulang jumlah baris tiap kali filter berubah.
   useEffect(() => {
@@ -281,12 +353,18 @@ export default function ExportView({ profile, projects, accounts, projectFilter 
 
       const sheets: XlsxSheet[] = [];
       const gagal: string[] = [];
+      const sebagian: string[] = [];
 
       for (const m of MODULES) {
         if (!picked.includes(m.key)) continue;
-        const { data, error } = await buildQuery(m, false);
-        if (error) { gagal.push(`${m.label} (${error.message})`); continue; }
-        const rows = (data as Record<string, unknown>[]) || [];
+        const { rows, error } = await ambilSemua(m);
+
+        // Gagal total — tidak satu baris pun terbaca. Sheet-nya dilewati.
+        if (error && rows.length === 0) { gagal.push(`${m.label} (${error.message})`); continue; }
+        // Gagal di tengah jalan — yang sudah masuk tetap ditulis, tapi
+        // orangnya HARUS diberi tahu, supaya tidak mengira berkasnya utuh.
+        if (error) sebagian.push(`${m.label} (baru ${rows.length.toLocaleString('id-ID')} baris)`);
+
         sheets.push(sheetFor(m, rows, { projName, accHandle, catName, picName }));
 
         // Lembur dapat sheet kedua: total jam per orang.
@@ -313,6 +391,7 @@ export default function ExportView({ profile, projects, accounts, projectFilter 
       const jumlah = sheets.reduce((a, s) => a + s.rows.length, 0);
       setMsg(
         `Berhasil: ${sheets.length} sheet, ${jumlah.toLocaleString('id-ID')} baris.` +
+        (sebagian.length ? ` Tidak utuh: ${sebagian.join('; ')}` : '') +
         (gagal.length ? ` Dilewati: ${gagal.join('; ')}` : ''),
       );
     } catch (e) {
@@ -375,8 +454,8 @@ export default function ExportView({ profile, projects, accounts, projectFilter 
 
           <p style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>
             Tiap modul disaring pakai kolom tanggalnya sendiri — konten pakai Tanggal tayang,
-            lembur pakai tanggal kerja. Konten yang belum punya Tanggal tayang hanya ikut
-            kalau rentangnya <strong>Semua</strong>.
+            lembur pakai tanggal kerja, budget pakai Tanggal pengajuan. Konten yang belum punya
+            Tanggal tayang hanya ikut kalau rentangnya <strong>Semua</strong>.
           </p>
         </div>
 
@@ -443,7 +522,8 @@ export default function ExportView({ profile, projects, accounts, projectFilter 
 
           <p style={{ marginTop: 14, fontSize: 11.5, color: 'var(--text-3)', lineHeight: 1.6 }}>
             Berkas dibuat langsung di browser — tidak ada data yang dikirim ke pihak ketiga.
-            Format .xlsx, bisa dibuka di Excel maupun Google Sheets.
+            Format .xlsx, bisa dibuka di Excel maupun Google Sheets. Baris diurutkan dari yang
+            terbaru, dan ditarik bertahap sampai habis — jumlah di berkas sama dengan angka di atas.
             {profile?.role !== 'superadmin' && profile?.role !== 'manager' &&
               ' Isi berkas mengikuti hak akses akunmu, jadi bisa lebih sedikit dari data sebenarnya.'}
           </p>
@@ -806,7 +886,20 @@ function sheetFor(m: ModuleDef, rows: Record<string, unknown>[], L: Lookups): Xl
     case 'budget':
       return {
         name: m.sheet,
+        /**
+         * Dua kolom tanggal, dan keduanya memang perlu.
+         *
+         * "Tanggal Pengajuan" = kapan uangnya BENAR-BENAR diminta. Boleh
+         * dimundurkan, karena pengajuan sering lewat WhatsApp dulu dan baru
+         * ditulis di Alpha besok harinya. Ini yang dipakai menyaring rentang,
+         * dan ini yang harus dipakai kalau angkanya direkap per bulan.
+         *
+         * "Dicatat di Alpha" = jejak sistem, tidak bisa diubah siapa pun.
+         * Dipertahankan supaya selisih antara "diminta" dan "dicatat" masih
+         * bisa ditelusuri waktu ada pertanyaan di kemudian hari.
+         */
         columns: [
+          { header: 'Tanggal Pengajuan', key: 'tanggal', width: 17 },
           { header: 'Judul', key: 'title', width: 36 },
           { header: 'Project', key: 'project', width: 20 },
           { header: 'Kategori', key: 'kategori', width: 18 },
@@ -820,9 +913,12 @@ function sheetFor(m: ModuleDef, rows: Record<string, unknown>[], L: Lookups): Xl
           { header: 'Dibayar', key: 'paid', width: 17 },
           { header: 'Alasan Ditolak', key: 'alasan', width: 28 },
           { header: 'Uraian', key: 'desc', width: 44 },
-          { header: 'Dibuat', key: 'dibuat', width: 17 },
+          { header: 'Dicatat di Alpha', key: 'dibuat', width: 17 },
         ],
         rows: rows.map((r) => ({
+          // Sudah berbentuk 'YYYY-MM-DD' dari database (kolom DATE), jadi
+          // tidak perlu dipotong seperti timestamp.
+          tanggal: v(r, 'tanggal_pengajuan'),
           title: v(r, 'title'),
           project: L.projName(r.project_id as string | null),
           kategori: v(r, 'category'),
